@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - '**'
+      - '!ci/avf-usb-xcode27-test'
     tags-ignore:
       - '**'
     paths-ignore:

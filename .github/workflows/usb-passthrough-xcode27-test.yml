@@ -1,0 +1,74 @@
+name: USB Passthrough Xcode 27 Test Build
+
+on:
+  push:
+    branches:
+      - ci/avf-usb-xcode27-test
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  build:
+    name: Build macOS arm64 with Xcode 27
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Fetch compatible upstream sysroot
+        id: sysroot
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api /repos/utmapp/UTM/actions/artifacts/6774044715/zip > sysroot.zip && \
+             echo "05956eefbf9407f09544618e0b4f78b44b9b8636b04e2b9a330c8eec5e50ec9b  sysroot.zip" | shasum -a 256 --check; then
+            mkdir sysroot-artifact
+            unzip -q sysroot.zip -d sysroot-artifact
+            tar -xzf sysroot-artifact/sysroot.tgz
+            echo "downloaded=true" >> "$GITHUB_OUTPUT"
+          else
+            rm -f sysroot.zip
+            echo "downloaded=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install dependency build requirements
+        if: steps.sysroot.outputs.downloaded != 'true'
+        shell: bash
+        run: |
+          brew uninstall cmake
+          brew install bison pkg-config gettext glib-utils libgpg-error nasm make meson cmake
+          brew install llvm spirv-llvm-translator libxcb libxrandr
+          pip3 install --break-system-packages --user six pyparsing pyyaml setuptools distlib mako
+          gem install --user-install xcpretty
+          rm -f /usr/local/lib/pkgconfig/*.pc
+
+      - name: Build macOS arm64 sysroot
+        if: steps.sysroot.outputs.downloaded != 'true'
+        run: ./scripts/build_dependencies.sh -p macos -a arm64
+        env:
+          NCPU: 0
+
+      - name: Install Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Build UTM
+        shell: bash
+        run: |
+          sed -i '' 's/CODE_SIGNING_ALLOWED=NO /CODE_SIGNING_ALLOWED=NO MACOSX_DEPLOYMENT_TARGET=12.0 /' scripts/build_utm.sh
+          ./scripts/build_utm.sh -k macosx -s macOS -a arm64 -o UTM
+
+      - name: Prepare sandboxed archive
+        run: tar -acf UTM-sandboxed.xcarchive.tgz UTM.xcarchive
+
+      - name: Upload test builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: UTM-USB-Passthrough-Xcode27-arm64-sandboxed
+          path: UTM-sandboxed.xcarchive.tgz
+          retention-days: 1
